@@ -1871,19 +1871,6 @@ app.get('/slots', async (req, res) => {
   }
 });
 
-// Horários bloqueados a partir de hoje (resumo do painel, igual nos dois sites)
-app.get('/admin/blocked-slots', async (req, res) => {
-  if (!adminSlotAuth(req)) return res.status(403).json({ error: 'Não autorizado.' });
-  if (!MONGO_URI) return res.json([]);
-  try {
-    const today = new Date().toISOString().slice(0, 10);
-    const docs = await BookedSlot.find({ dateKey: { $gte: today }, ...BLOCKED_QUERY }, 'dateKey time -_id').sort({ dateKey: 1, time: 1 });
-    res.json(docs.map(d => ({ dateKey: d.dateKey, time: d.time })));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 app.post('/admin/block-slot', async (req, res) => {
   const { dateKey, time, reason } = req.body;
   if (!adminSlotAuth(req)) {
