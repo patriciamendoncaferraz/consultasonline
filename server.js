@@ -1530,6 +1530,19 @@ try {
   }
 } catch(e) { console.error('Erro ao carregar assinatura:', e.message); }
 
+// Vinheta médica (assets/vinheta.png), colocada por baixo da assinatura nos atestados.
+// A pasta assets/ não é publicada pelo site.
+let vinhetaBuffer = null;
+try {
+  const vPath = pathMod.join(__dirname, 'assets', 'vinheta.png');
+  if (fs.existsSync(vPath)) {
+    vinhetaBuffer = fs.readFileSync(vPath);
+    console.log('Vinheta carregada:', vinhetaBuffer.length, 'bytes');
+  } else {
+    console.warn('assets/vinheta.png nao encontrado');
+  }
+} catch(e) { console.error('Erro ao carregar vinheta:', e.message); }
+
 function meses(n) {
   const m = ['Janeiro','Fevereiro','Marco','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const i = parseInt(n) - 1;
@@ -1625,6 +1638,22 @@ function gerarPDF(tipo, dados) {
       y += 12;
       doc.font('Helvetica').fontSize(9).fillColor('#64748b')
          .text('Dra. Patrícia Mendonça Ferraz  |  Cédula n.º 57713', margin, y);
+      y = doc.y + 10;
+
+      // Vinheta por baixo da assinatura (cerca de 5 cm de largura)
+      if (vinhetaBuffer) {
+        try {
+          const vImg = doc.openImage(vinhetaBuffer);
+          const vW = 145;
+          const vH = vW * (vImg.height / vImg.width);
+          if (y + vH < doc.page.height - 64) {
+            doc.image(vImg, margin, y, { width: vW, height: vH });
+            y += vH;
+          } else {
+            console.warn('Vinheta: sem espaço na página');
+          }
+        } catch(imgErr) { console.warn('Vinheta image error:', imgErr.message); }
+      }
 
       // Footer
       const pageH = doc.page.height;
