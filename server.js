@@ -1556,7 +1556,7 @@ try {
 } catch(e) { console.error('Erro ao carregar vinheta:', e.message); }
 
 function meses(n) {
-  const m = ['Janeiro','Fevereiro','Marco','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const m = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const i = parseInt(n) - 1;
   return (i >= 0 && i < 12) ? m[i] : n;
 }
@@ -1589,7 +1589,7 @@ function gerarPDF(tipo, dados) {
 
       // Title
       doc.fontSize(18).font('Helvetica-Bold').fillColor('#0b1d35')
-         .text('ATESTADO MEDICO', margin, 75, { align: 'center', width: textW });
+         .text('ATESTADO MÉDICO', margin, 75, { align: 'center', width: textW });
 
       // Teal line under title
       doc.moveTo(margin + 80, 102).lineTo(w - margin - 80, 102).lineWidth(1).strokeColor('#0d7377').stroke();
@@ -1618,14 +1618,14 @@ function gerarPDF(tipo, dados) {
       if (tipo === 'amamentacao') {
         writeJ('A utente', { after: 4 });
         writeName(dados.nome_utente);
-        writeJ('nascida em ' + (dados.data_nasc_utente||'') + ', portadora do Cartão de Cidadão n. ' + (dados.cc_utente||'') + ', encontra-se atualmente em período de amamentação do(a) seu(sua) filho(a)', { after: 4 });
+        writeJ('nascida em ' + (dados.data_nasc_utente||'') + ', portadora do Cartão de Cidadão n.º ' + (dados.cc_utente||'') + ', encontra-se atualmente em período de amamentação do(a) seu(sua) filho(a)', { after: 4 });
         writeName(dados.nome_filho);
         writeJ('nascido(a) em ' + (dados.data_nasc_filho||'') + '.', { after: 16 });
         writeJ('Este atestado é passado a pedido da interessada para os devidos efeitos legais.', { after: 4 });
       } else {
         writeJ('O(a) utente', { after: 4 });
         writeName(dados.nome_utente);
-        writeJ('nascido(a) em ' + (dados.data_nasc_utente||'') + ', portador(a) do Cartão de Cidadão n. ' + (dados.cc_utente||'') + ', necessita de afastamento das atividades escolares no período compreendido entre ' + (dados.data_inicio||'') + ' e ' + (dados.data_fim||'') + ' por motivos de doença.', { after: 16 });
+        writeJ('nascido(a) em ' + (dados.data_nasc_utente||'') + ', portador(a) do Cartão de Cidadão n.º ' + (dados.cc_utente||'') + ', necessita de afastamento das atividades escolares no período compreendido entre ' + (dados.data_inicio||'') + ' e ' + (dados.data_fim||'') + ' por motivos de doença.', { after: 16 });
         writeJ('Este atestado é passado a pedido do(a) interessado(a) para os devidos efeitos legais.', { after: 4 });
       }
 
@@ -1694,7 +1694,8 @@ app.post('/admin/gerar-atestado', adminAuth, async (req, res) => {
     const pdfB64 = pdfBuffer.toString('base64');
 
     if (enviarEmail && dados.email) {
-      const nomeDoc = tipo === 'amamentacao' ? 'Atestado de Amamentacao' : 'Atestado de Doenca';
+      const nomeDoc = tipo === 'amamentacao' ? 'Atestado de Amamentação' : 'Atestado de Doença';
+      const nomeFicheiro = tipo === 'amamentacao' ? 'Atestado_de_Amamentacao' : 'Atestado_de_Doenca';
       await sgMail.send({
         to: dados.email,
         from: { email: process.env.FROM_EMAIL || 'geral@consultas-online.pt', name: 'ConsultasOnline' },
@@ -1712,7 +1713,7 @@ app.post('/admin/gerar-atestado', adminAuth, async (req, res) => {
         text: 'Olá ' + (dados.nome_utente||'') + ',\n\nSegue em anexo o seu ' + nomeDoc + '.\n\nConsultasOnline',
         attachments: [{
           content: pdfB64,
-          filename: nomeDoc.replace(/ /g,'_') + '.pdf',
+          filename: nomeFicheiro + '.pdf',
           type: 'application/pdf',
           disposition: 'attachment',
         }],

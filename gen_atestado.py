@@ -16,7 +16,7 @@ with open(sig_path, 'r') as f:
     sig_b64 = f.read().strip()
 
 def mes_pt(n):
-    meses = ['Janeiro','Fevereiro','Marco','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
+    meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
     try: return meses[int(n)-1]
     except: return n
 
@@ -70,7 +70,7 @@ cv.line(margin, y, w - margin, y)
 y -= 1.3*cm
 cv.setFont('Helvetica-Bold', 18)
 cv.setFillColor(colors.HexColor('#0b1d35'))
-cv.drawCentredString(w/2, y, 'ATESTADO MEDICO')
+cv.drawCentredString(w/2, y, 'ATESTADO MÉDICO')
 
 y -= 0.4*cm
 cv.setLineWidth(0.8)
