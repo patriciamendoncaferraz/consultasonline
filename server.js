@@ -68,6 +68,8 @@ const bookedSlotSchema = new mongoose.Schema({
   serviceName: String,
   customerEmail: String,
   stripeSession: String,
+  blocked:       { type: Boolean, default: false }, // horário bloqueado pela médica (não é consulta)
+  blockedReason: String,
   createdAt: { type: Date, default: Date.now },
 });
 bookedSlotSchema.index({ dateKey: 1, time: 1 }, { unique: true });
@@ -923,6 +925,16 @@ app.post('/create-checkout-session', async (req, res) => {
   const service = SERVICES[serviceId];
   if (!service) return res.status(400).json({ error: 'Servico invalido.' });
 
+  // Agenda partilhada pelos dois sites: não deixar pagar um horário já ocupado ou bloqueado
+  if (MONGO_URI && date && time) {
+    try {
+      const p = String(date).split('/');
+      const dateKey = p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : date;
+      const taken = await BookedSlot.findOne({ dateKey, time });
+      if (taken) return res.status(409).json({ error: 'Este horário já não está disponível. Por favor escolha outro.' });
+    } catch (e) { console.warn('Verificação de disponibilidade falhou:', e.message); }
+  }
+
   // Depois do pagamento, voltar ao site onde a marcação foi feita
   const fromDrPF = drpf.isDrPF(req) || /^https:\/\/(www\.)?drapatriciaferraz\.pt$/i.test(req.headers.origin || '');
   const clientUrl = fromDrPF ? drpf.ORIGIN : (process.env.CLIENT_URL || 'https://consultas-online.pt');
@@ -1036,7 +1048,7 @@ app.post('/webhook', async (req, res) => {
           const dateKey = parts.length === 3 ? parts[2] + '-' + parts[1] + '-' + parts[0] : date;
           await BookedSlot.findOneAndUpdate(
             { dateKey, time },
-            { dateKey, time, serviceId, serviceName, customerEmail, stripeSession: session.id },
+            { dateKey, time, serviceId, serviceName, customerEmail, stripeSession: session.id, blocked: false, blockedReason: '' },
             { upsert: true, new: true }
           );
           console.log('Slot ocupado:', dateKey, time);
@@ -1530,6 +1542,19 @@ try {
   }
 } catch(e) { console.error('Erro ao carregar assinatura:', e.message); }
 
+// Vinheta médica (assets/vinheta.png), colocada por baixo da assinatura nos atestados.
+// A pasta assets/ não é publicada pelo site.
+let vinhetaBuffer = null;
+try {
+  const vPath = pathMod.join(__dirname, 'assets', 'vinheta.png');
+  if (fs.existsSync(vPath)) {
+    vinhetaBuffer = fs.readFileSync(vPath);
+    console.log('Vinheta carregada:', vinhetaBuffer.length, 'bytes');
+  } else {
+    console.warn('assets/vinheta.png nao encontrado');
+  }
+} catch(e) { console.error('Erro ao carregar vinheta:', e.message); }
+
 function meses(n) {
   const m = ['Janeiro','Fevereiro','Marco','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const i = parseInt(n) - 1;
@@ -1625,6 +1650,22 @@ function gerarPDF(tipo, dados) {
       y += 12;
       doc.font('Helvetica').fontSize(9).fillColor('#64748b')
          .text('Dra. Patrícia Mendonça Ferraz  |  Cédula n.º 57713', margin, y);
+      y = doc.y + 10;
+
+      // Vinheta por baixo da assinatura (cerca de 5 cm de largura)
+      if (vinhetaBuffer) {
+        try {
+          const vImg = doc.openImage(vinhetaBuffer);
+          const vW = 145;
+          const vH = vW * (vImg.height / vImg.width);
+          if (y + vH < doc.page.height - 64) {
+            doc.image(vImg, margin, y, { width: vW, height: vH });
+            y += vH;
+          } else {
+            console.warn('Vinheta: sem espaço na página');
+          }
+        } catch(imgErr) { console.warn('Vinheta image error:', imgErr.message); }
+      }
 
       // Footer
       const pageH = doc.page.height;
@@ -1795,28 +1836,57 @@ app.post('/lead-ebook', async (req, res) => {
 // ROTAS: Gestão de Slots (Admin)
 // ─────────────────────────────────────────────
 
+// Bloqueios antigos foram gravados sem o campo "blocked" (não existia no schema),
+// mas com serviceId 'blocked'; os dois casos contam como horário bloqueado.
+const BLOCKED_QUERY = { $or: [{ blocked: true }, { serviceId: 'blocked' }] };
+function isBlockedSlot(doc) { return !!(doc && (doc.blocked || doc.serviceId === 'blocked')); }
+
+// Autorização das ações de agenda: sessão do painel (x-admin-key) ou password no corpo
+function adminSlotAuth(req) {
+  const correct = process.env.ADMIN_SECRET;
+  if (!correct) return false;
+  const token = Buffer.from(correct + ':consultas-admin-salt').toString('base64');
+  const key = req.headers['x-admin-key'] || (req.body && req.body.secret);
+  return key === correct || key === token;
+}
+
+// Estado dos horários de um dia (usado pelo painel). Sem dados pessoais.
 app.get('/slots', async (req, res) => {
   const { date } = req.query;
   if (!date) return res.status(400).json({ error: 'Data em falta' });
   if (!MONGO_URI) return res.json({ booked: [] });
   try {
-    const booked = await BookedSlot.find({ dateKey: date });
-    res.json({ booked });
+    const docs = await BookedSlot.find({ dateKey: date }, 'time blocked serviceId -_id');
+    res.json({ booked: docs.map(d => ({ time: d.time, blocked: isBlockedSlot(d) })) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Horários bloqueados a partir de hoje (resumo do painel, igual nos dois sites)
+app.get('/admin/blocked-slots', async (req, res) => {
+  if (!adminSlotAuth(req)) return res.status(403).json({ error: 'Não autorizado.' });
+  if (!MONGO_URI) return res.json([]);
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const docs = await BookedSlot.find({ dateKey: { $gte: today }, ...BLOCKED_QUERY }, 'dateKey time -_id').sort({ dateKey: 1, time: 1 });
+    res.json(docs.map(d => ({ dateKey: d.dateKey, time: d.time })));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 app.post('/admin/block-slot', async (req, res) => {
-  const { secret, dateKey, time, reason } = req.body;
-  if (!secret || secret !== process.env.ADMIN_SECRET) {
+  const { dateKey, time, reason } = req.body;
+  if (!adminSlotAuth(req)) {
     return res.status(403).json({ error: 'Não autorizado.' });
   }
+  if (!dateKey || !time) return res.status(400).json({ error: 'Dia e hora em falta.' });
   if (!MONGO_URI) return res.status(500).json({ error: 'MongoDB não configurado.' });
   try {
     const existing = await BookedSlot.findOne({ dateKey, time });
     if (existing) {
-      if (existing.blocked) return res.json({ ok: true, already: true });
+      if (isBlockedSlot(existing)) return res.json({ ok: true, already: true });
       return res.status(400).json({ error: 'Slot já ocupado por consulta.' });
     }
     await BookedSlot.create({
@@ -1835,13 +1905,15 @@ app.post('/admin/block-slot', async (req, res) => {
 });
 
 app.post('/admin/unblock-slot', async (req, res) => {
-  const { secret, dateKey, time } = req.body;
-  if (!secret || secret !== process.env.ADMIN_SECRET) {
+  const { dateKey, time } = req.body;
+  if (!adminSlotAuth(req)) {
     return res.status(403).json({ error: 'Não autorizado.' });
   }
+  if (!dateKey || !time) return res.status(400).json({ error: 'Dia e hora em falta.' });
   if (!MONGO_URI) return res.status(500).json({ error: 'MongoDB não configurado.' });
   try {
-    const result = await BookedSlot.deleteOne({ dateKey, time, blocked: true });
+    // só apaga bloqueios, nunca consultas marcadas
+    const result = await BookedSlot.deleteOne({ dateKey, time, ...BLOCKED_QUERY });
     res.json({ ok: true, deleted: result.deletedCount });
   } catch (err) {
     res.status(500).json({ error: err.message });

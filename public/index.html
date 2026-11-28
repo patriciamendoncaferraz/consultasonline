@@ -2943,10 +2943,8 @@ var ALL_SLOTS = [
 ];
 
 function getBlockedSlots(dateKey) {
-  try {
-    var data = JSON.parse(localStorage.getItem('blocked_slots') || '{}');
-    return data[dateKey] || [];
-  } catch(e) { return []; }
+  // Os bloqueios vêm do servidor (/booked-slots), iguais nos dois sites
+  return [];
 }
 
 function getDateKey() {
@@ -3329,24 +3327,44 @@ window.adminSelectDay = function(d) {
   renderAdminSlots();
 };
 
+// Agenda: os bloqueios ficam no servidor (base de dados partilhada pelos dois
+// sites). Cada clique grava logo; o resumo também vem do servidor.
+function adminSlotFetch(method, path, body) {
+  var tok = ADMIN_TOKEN || sessionStorage.getItem('adminToken') || '';
+  return fetch(API_URL + path, {
+    method: method,
+    headers: { 'Content-Type': 'application/json', 'x-admin-key': tok },
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function(r) {
+    return r.json().catch(function(){ return {}; }).then(function(data) {
+      if (r.status === 401 || r.status === 403) throw new Error('Sessão expirada. Saia e volte a entrar no painel.');
+      if (!r.ok || data.error) throw new Error(data.error || ('Erro ' + r.status));
+      return data;
+    });
+  });
+}
+
 function renderAdminSlots() {
   var grid = document.getElementById('adminSlotsGrid');
-  if (!grid) return;
-  if (!adminSelectedKey) { grid.innerHTML = '<p style="color:var(--muted);font-size:13px">Seleccione um dia</p>'; return; }
+  if (!grid) return Promise.resolve();
+  if (!adminSelectedKey) { grid.innerHTML = '<p style="color:var(--muted);font-size:13px">Seleccione um dia</p>'; return Promise.resolve(); }
   grid.innerHTML = '<p style="color:var(--muted);font-size:13px">A carregar...</p>';
-  fetch(API_URL + '/slots?date=' + adminSelectedKey)
+  var now = new Date();
+  var todayKey = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0');
+  return fetch(API_URL + '/slots?date=' + adminSelectedKey)
     .then(function(r){ return r.json(); })
     .then(function(data) {
-      var bookedTimes = (data.booked || []).map(function(s){ return s.time; });
-      var blockedTimes = (data.booked || []).filter(function(s){ return s.blocked; }).map(function(s){ return s.time; });
+      var items = data.booked || [];
+      var blockedTimes = items.filter(function(s){ return s.blocked; }).map(function(s){ return s.time; });
+      var bookedTimes = items.filter(function(s){ return !s.blocked; }).map(function(s){ return s.time; });
       var html = '';
       ADMIN_ALL_SLOTS.forEach(function(slot) {
         var isBlocked = blockedTimes.indexOf(slot) !== -1;
-        var isBooked = !isBlocked && bookedTimes.indexOf(slot) !== -1;
+        var isBooked = bookedTimes.indexOf(slot) !== -1;
         var cls = 'admin-slot' + (isBlocked ? ' blocked' : isBooked ? ' booked' : '');
-        var clk = isBooked ? '' : 'onclick="adminToggleSlot(this,\'' + slot + '\')"';
+        var clk = isBooked ? ' title="Consulta marcada"' : ' onclick="adminToggleSlot(this,\'' + slot + '\')"';
         var label = isBooked ? slot + ' 🔒' : isBlocked ? slot + ' ✕' : slot;
-        html += '<div class="' + cls + '" ' + clk + '>' + label + '</div>';
+        html += '<div class="' + cls + '" data-slot="' + slot + '"' + clk + '>' + label + '</div>';
       });
       grid.innerHTML = html;
     })
@@ -3356,112 +3374,83 @@ function renderAdminSlots() {
 }
 
 window.adminToggleSlot = function(el, slot) {
-  var secret = sessionStorage.getItem('adminSecret');
-  if (!secret) {
-    secret = prompt('Password admin:');
-    if (!secret) return;
-    sessionStorage.setItem('adminSecret', secret);
-  }
+  if (el.dataset.busy) return;
   var isBlocked = el.classList.contains('blocked');
-  var url = isBlocked ? '/admin/unblock-slot' : '/admin/block-slot';
-  var body = { secret: secret, dateKey: adminSelectedKey, time: slot };
-  if (!isBlocked) body.reason = 'Bloqueado pela clinica';
+  el.dataset.busy = '1';
   el.style.opacity = '0.5';
-  fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  })
-  .then(function(r){ return r.json(); })
-  .then(function(data) {
-    el.style.opacity = '1';
-    if (data.error) { alert('Erro: ' + data.error); return; }
-    renderAdminSlots();
-  })
-  .catch(function() {
-    el.style.opacity = '1';
-    alert('Erro de ligacao');
-  });
+  adminSlotFetch('POST', isBlocked ? '/admin/unblock-slot' : '/admin/block-slot',
+    { dateKey: adminSelectedKey, time: slot, reason: 'Bloqueado pela clínica' })
+    .then(function() { renderAdminSlots(); renderAdminSummary(); })
+    .catch(function(e) { el.style.opacity = '1'; delete el.dataset.busy; alert(e.message); });
 };
+
 window.adminToggleAll = function(block) {
-  var secret = sessionStorage.getItem('adminSecret');
-  if (!secret) {
-    secret = prompt('Password admin:');
-    if (!secret) return;
-    sessionStorage.setItem('adminSecret', secret);
-  }
+  if (!adminSelectedKey) return;
   var slots = document.querySelectorAll('#adminSlotsGrid .admin-slot:not(.booked)');
-  var promises = [];
+  var jobs = [];
   slots.forEach(function(el) {
-    var slot = el.textContent.replace(' ✕','').replace(' 🔒','').trim();
+    var slot = el.dataset.slot;
     var isBlocked = el.classList.contains('blocked');
-    if (block && !isBlocked) {
-      promises.push(fetch(API_URL + '/admin/block-slot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret: secret, dateKey: adminSelectedKey, time: slot, reason: 'Bloqueado pela clinica' })
-      }));
-    } else if (!block && isBlocked) {
-      promises.push(fetch(API_URL + '/admin/unblock-slot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret: secret, dateKey: adminSelectedKey, time: slot })
-      }));
-    }
+    if (block === isBlocked) return;
+    el.style.opacity = '0.5';
+    jobs.push(adminSlotFetch('POST', block ? '/admin/block-slot' : '/admin/unblock-slot',
+      { dateKey: adminSelectedKey, time: slot, reason: 'Bloqueado pela clínica' })
+      .then(function(){ return null; }, function(e){ return e.message; }));
   });
-  Promise.all(promises).then(function() { renderAdminSlots(); });
+  Promise.all(jobs).then(function(errors) {
+    errors = errors.filter(Boolean);
+    renderAdminSlots(); renderAdminSummary();
+    if (errors.length) alert('Não foi possível alterar ' + errors.length + ' horário(s): ' + errors[0]);
+  });
 };
 window.adminClearDay = function() {
   window.adminToggleAll(false);
 };
 
+// Cada alteração já fica guardada no momento; este botão só confirma e atualiza o resumo
 window.adminSaveSlots = function() {
   if (!adminSelectedKey) return;
-  var blockedSlots = [];
-  document.querySelectorAll('#adminSlotsGrid .admin-slot.blocked').forEach(function(el){
-    blockedSlots.push(el.textContent.trim());
-  });
-  var allBlocked = JSON.parse(localStorage.getItem('blocked_slots') || '{}');
-  if (blockedSlots.length > 0) allBlocked[adminSelectedKey] = blockedSlots;
-  else delete allBlocked[adminSelectedKey];
-  localStorage.setItem('blocked_slots', JSON.stringify(allBlocked));
+  renderAdminSlots();
+  renderAdminSummary();
   var saved = document.getElementById('adminSavedMsg');
   if (saved) saved.classList.add('show');
-  renderAdminCalendar();
-  renderAdminSummary();
   setTimeout(function(){ if (saved) saved.classList.remove('show'); }, 3000);
 };
 
 function renderAdminSummary() {
   var container = document.getElementById('adminSummary');
   if (!container) return;
-  var blocked = JSON.parse(localStorage.getItem('blocked_slots') || '{}');
-  var keys = Object.keys(blocked).filter(function(k){ return blocked[k] && blocked[k].length > 0; }).sort();
-  if (keys.length === 0) { container.innerHTML = '<div class="summary-empty">Nenhum slot bloqueado ainda.</div>'; return; }
-  var html = '';
-  keys.forEach(function(key) {
-    var slots = blocked[key];
-    var parts = key.split('-');
-    var label = parts[2] + '/' + parts[1] + '/' + parts[0];
-    html += '<div class="summary-day"><div class="summary-day-title">📅 ' + label + ' — ' + slots.length + ' slot(s)</div><div class="summary-chips">';
-    slots.forEach(function(slot){
-      html += '<div class="summary-chip">' + slot + ' <span class="summary-chip-x" onclick="adminUnblockSlot(\'' + key + '\',\'' + slot + '\')">✕</span></div>';
+  adminSlotFetch('GET', '/admin/blocked-slots')
+    .then(function(list) {
+      var byDay = {};
+      (list || []).forEach(function(s){ (byDay[s.dateKey] = byDay[s.dateKey] || []).push(s.time); });
+      var keys = Object.keys(byDay).sort();
+      if (keys.length === 0) { container.innerHTML = '<div class="summary-empty">Nenhum slot bloqueado.</div>'; return; }
+      var html = '';
+      keys.forEach(function(key) {
+        var slots = byDay[key];
+        var parts = key.split('-');
+        var label = parts[2] + '/' + parts[1] + '/' + parts[0];
+        html += '<div class="summary-day"><div class="summary-day-title">📅 ' + label + ' · ' + slots.length + ' slot(s)</div><div class="summary-chips">';
+        slots.forEach(function(slot){
+          html += '<div class="summary-chip">' + slot + ' <span class="summary-chip-x" title="Desbloquear" onclick="adminUnblockSlot(\'' + key + '\',\'' + slot + '\')">✕</span></div>';
+        });
+        html += '</div></div>';
+      });
+      container.innerHTML = html;
+    })
+    .catch(function(e) {
+      container.innerHTML = '<div class="summary-empty">Não foi possível carregar o resumo: ' + e.message + '</div>';
     });
-    html += '</div></div>';
-  });
-  container.innerHTML = html;
 }
 
 window.adminUnblockSlot = function(dateKey, slot) {
-  var allBlocked = JSON.parse(localStorage.getItem('blocked_slots') || '{}');
-  if (allBlocked[dateKey]) {
-    allBlocked[dateKey] = allBlocked[dateKey].filter(function(s){ return s !== slot; });
-    if (allBlocked[dateKey].length === 0) delete allBlocked[dateKey];
-    localStorage.setItem('blocked_slots', JSON.stringify(allBlocked));
-    renderAdminSummary();
-    renderAdminCalendar();
-    if (adminSelectedKey === dateKey) renderAdminSlots();
-  }
+  adminSlotFetch('POST', '/admin/unblock-slot', { dateKey: dateKey, time: slot })
+    .then(function() {
+      renderAdminSummary();
+      if (adminSelectedKey === dateKey) renderAdminSlots();
+    })
+    .catch(function(e) { alert(e.message); });
 };
 
 // ══════════════════════════════════════
