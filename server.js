@@ -1643,7 +1643,10 @@ function gerarPDF(tipo, dados) {
         try {
           const sigH = 45;
           const sigW = sigH * (2033/530);
-          doc.image(sigBuffer, margin, y - sigH, { width: sigW, height: sigH });
+          // as letras da assinatura assentam a cerca de 66% da altura da imagem:
+          // baixar a imagem para que assentem sobre a linha (os traços de baixo cruzam-na)
+          const sigDrop = Math.round(sigH * 0.30);
+          doc.image(sigBuffer, margin, y - sigH + sigDrop, { width: sigW, height: sigH });
         } catch(imgErr) { console.warn('Sig image error:', imgErr.message); }
       }
 
@@ -1652,11 +1655,11 @@ function gerarPDF(tipo, dados) {
          .text('Dra. Patrícia Mendonça Ferraz  |  Cédula n.º 57713', margin, y);
       y = doc.y + 10;
 
-      // Vinheta por baixo da assinatura (cerca de 5 cm de largura)
+      // Vinheta por baixo da assinatura (cerca de 4,2 cm de largura)
       if (vinhetaBuffer) {
         try {
           const vImg = doc.openImage(vinhetaBuffer);
-          const vW = 145;
+          const vW = 120;  // cerca de 4,2 cm
           const vH = vW * (vImg.height / vImg.width);
           if (y + vH < doc.page.height - 64) {
             doc.image(vImg, margin, y, { width: vW, height: vH });
