@@ -2404,12 +2404,6 @@ document.addEventListener("DOMContentLoaded", function() {
 
       </div>
 
-      <!-- Resumo de slots bloqueados -->
-      <div class="admin-summary-card">
-        <h3>Slots Bloqueados — Resumo</h3>
-        <div id="adminSummary"><div class="summary-empty">Nenhum slot bloqueado ainda.</div></div>
-      </div>
-
       <!-- Atestados -->
       <div class="admin-summary-card" style="margin-top:24px">
         <h3 style="font-family:'Cormorant Garamond',serif;font-size:24px;color:var(--navy);margin-bottom:6px">Emitir Atestados</h3>
@@ -3232,7 +3226,7 @@ window.showAdminLogin = function() {
     var login = document.getElementById('adminLogin');
     var dash = document.getElementById('adminDashboard');
     if (login) login.style.display = 'none';
-    if (dash) { dash.style.display = 'block'; renderAdminCalendar(); renderAdminSummary(); initPatientsDate(); loadPatients(); }
+    if (dash) { dash.style.display = 'block'; renderAdminCalendar(); initPatientsDate(); loadPatients(); }
   }
 };
 
@@ -3260,7 +3254,7 @@ window.checkAdminLogin = function() {
     var login = document.getElementById('adminLogin');
     var dash = document.getElementById('adminDashboard');
     if (login) login.style.display = 'none';
-    if (dash) { dash.style.display = 'block'; renderAdminCalendar(); renderAdminSummary(); initPatientsDate(); loadPatients(); }
+    if (dash) { dash.style.display = 'block'; renderAdminCalendar(); initPatientsDate(); loadPatients(); }
   })
   .catch(function() {
     if (btn) { btn.textContent = 'Entrar →'; btn.disabled = false; }
@@ -3380,7 +3374,7 @@ window.adminToggleSlot = function(el, slot) {
   el.style.opacity = '0.5';
   adminSlotFetch('POST', isBlocked ? '/admin/unblock-slot' : '/admin/block-slot',
     { dateKey: adminSelectedKey, time: slot, reason: 'Bloqueado pela clínica' })
-    .then(function() { renderAdminSlots(); renderAdminSummary(); })
+    .then(function() { renderAdminSlots(); })
     .catch(function(e) { el.style.opacity = '1'; delete el.dataset.busy; alert(e.message); });
 };
 
@@ -3399,7 +3393,7 @@ window.adminToggleAll = function(block) {
   });
   Promise.all(jobs).then(function(errors) {
     errors = errors.filter(Boolean);
-    renderAdminSlots(); renderAdminSummary();
+    renderAdminSlots();
     if (errors.length) alert('Não foi possível alterar ' + errors.length + ' horário(s): ' + errors[0]);
   });
 };
@@ -3407,50 +3401,13 @@ window.adminClearDay = function() {
   window.adminToggleAll(false);
 };
 
-// Cada alteração já fica guardada no momento; este botão só confirma e atualiza o resumo
+// Cada alteração já fica guardada no momento; este botão só confirma e atualiza a lista
 window.adminSaveSlots = function() {
   if (!adminSelectedKey) return;
   renderAdminSlots();
-  renderAdminSummary();
   var saved = document.getElementById('adminSavedMsg');
   if (saved) saved.classList.add('show');
   setTimeout(function(){ if (saved) saved.classList.remove('show'); }, 3000);
-};
-
-function renderAdminSummary() {
-  var container = document.getElementById('adminSummary');
-  if (!container) return;
-  adminSlotFetch('GET', '/admin/blocked-slots')
-    .then(function(list) {
-      var byDay = {};
-      (list || []).forEach(function(s){ (byDay[s.dateKey] = byDay[s.dateKey] || []).push(s.time); });
-      var keys = Object.keys(byDay).sort();
-      if (keys.length === 0) { container.innerHTML = '<div class="summary-empty">Nenhum slot bloqueado.</div>'; return; }
-      var html = '';
-      keys.forEach(function(key) {
-        var slots = byDay[key];
-        var parts = key.split('-');
-        var label = parts[2] + '/' + parts[1] + '/' + parts[0];
-        html += '<div class="summary-day"><div class="summary-day-title">📅 ' + label + ' · ' + slots.length + ' slot(s)</div><div class="summary-chips">';
-        slots.forEach(function(slot){
-          html += '<div class="summary-chip">' + slot + ' <span class="summary-chip-x" title="Desbloquear" onclick="adminUnblockSlot(\'' + key + '\',\'' + slot + '\')">✕</span></div>';
-        });
-        html += '</div></div>';
-      });
-      container.innerHTML = html;
-    })
-    .catch(function(e) {
-      container.innerHTML = '<div class="summary-empty">Não foi possível carregar o resumo: ' + e.message + '</div>';
-    });
-}
-
-window.adminUnblockSlot = function(dateKey, slot) {
-  adminSlotFetch('POST', '/admin/unblock-slot', { dateKey: dateKey, time: slot })
-    .then(function() {
-      renderAdminSummary();
-      if (adminSelectedKey === dateKey) renderAdminSlots();
-    })
-    .catch(function(e) { alert(e.message); });
 };
 
 // ══════════════════════════════════════
