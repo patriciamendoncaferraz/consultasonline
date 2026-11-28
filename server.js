@@ -1673,8 +1673,12 @@ function gerarPDF(tipo, dados) {
       // Footer
       const pageH = doc.page.height;
       doc.moveTo(margin, pageH - 52).lineTo(w - margin, pageH - 52).lineWidth(1.5).strokeColor('#0b1d35').stroke();
+      // o rodapé fica abaixo da margem inferior: sem isto o PDFKit criava uma 2.ª página só para ele
+      const bottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       doc.fontSize(8).fillColor('#94a3b8')
-         .text('ConsultasOnline  |  www.consultas-online.pt  |  geral@consultas-online.pt', margin, pageH - 38, { align: 'center', width: textW });
+         .text('ConsultasOnline  |  www.consultas-online.pt  |  geral@consultas-online.pt', margin, pageH - 38, { align: 'center', width: textW, lineBreak: false });
+      doc.page.margins.bottom = bottomMargin;
 
       doc.end();
     } catch(err) { reject(err); }
