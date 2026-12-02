@@ -732,6 +732,8 @@ app.get('/sobre-a-medica', (req, res) => {
 
 // Guia gratuito da febre (página e PDF em public/); endereço curto para o Instagram e o ManyChat
 app.get('/guia-febre', (req, res) => res.sendFile(path.join(__dirname, 'public', 'guia-febre.html')));
+// Receita gratuita (página e PDF em public/); endereço curto para o Instagram
+app.get('/receita-muffins', (req, res) => res.sendFile(path.join(__dirname, 'public', 'receita-muffins.html')));
 
 // Rota de listagem
 app.get('/artigos', (req, res) => {
