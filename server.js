@@ -889,7 +889,8 @@ app.post('/upload-anexos', async (req, res) => {
 
     const toEmail = 'patricia.mendonca.ferraz@gmail.com';
     const fromEmail = process.env.FROM_EMAIL || 'geral@consultas-online.pt';
-    console.log('A enviar anexos para:', toEmail, 'de:', fromEmail);
+    const totalKB = Math.round(ficheiros.reduce((t, f) => t + (f.data || '').length, 0) * 0.75 / 1024);
+    console.log('A enviar anexos para:', toEmail, 'de:', fromEmail, '| host:', req.headers.host, '|', ficheiros.length, 'ficheiro(s),', totalKB, 'KB');
     await sgMail.send({
       to: toEmail,
       from: { email: fromEmail, name: 'ConsultasOnline — Anexos' },
@@ -916,8 +917,7 @@ app.post('/upload-anexos', async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     console.error('Erro ao enviar anexos:', err.response ? JSON.stringify(err.response.body) : err.message);
-    // Don't fail the request - just log the error
-    res.json({ ok: false, error: err.message });
+    res.status(502).json({ ok: false, error: err.message });
   }
 });
 
