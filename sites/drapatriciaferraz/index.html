@@ -705,19 +705,48 @@ input,textarea,select,button{max-width:100%}
   };
   window.filesChosen = function(list){
     files = Array.prototype.slice.call(list).filter(function(f){
-      if (f.size > 10 * 1024 * 1024) { alert('O ficheiro "' + f.name + '" tem mais de 10 MB.'); return false; }
+      var max = /^image\/(jpeg|png|webp)$/.test(f.type) ? 25 : 10; // fotografias são reduzidas antes do envio
+      if (f.size > max * 1024 * 1024) { alert('O ficheiro "' + f.name + '" tem mais de ' + max + ' MB.'); return false; }
       return true;
     });
     $('upFiles').innerHTML = files.length ? files.map(function(f){ return '<div>📄 ' + esc(f.name) + '</div>'; }).join('') : '';
   };
+  // Fotografias são reduzidas (máx. 2000px, JPEG) para não ultrapassar o limite do email.
+  function shrink(f){
+    return new Promise(function(res){
+      if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 1.5 * 1024 * 1024) return res(null);
+      var url = URL.createObjectURL(f), img = new Image();
+      img.onload = function(){
+        var k = Math.min(1, 2000 / Math.max(img.width, img.height));
+        var c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        var d = c.toDataURL('image/jpeg', 0.85);
+        res({ name: f.name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg', size: Math.round(d.length * 0.75), data: d.split(',')[1] });
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); res(null); };
+      img.src = url;
+    });
+  }
   function toB64(){
     return Promise.all(files.map(function(f){
-      return new Promise(function(res){
-        var r = new FileReader();
-        r.onload = function(e){ res({ name:f.name, type:f.type, size:f.size, data:e.target.result.split(',')[1] }); };
-        r.readAsDataURL(f);
+      return shrink(f).then(function(small){
+        if (small) return small;
+        return new Promise(function(res){
+          var r = new FileReader();
+          r.onload = function(e){ res({ name:f.name, type:f.type || 'application/octet-stream', size:f.size, data:e.target.result.split(',')[1] }); };
+          r.readAsDataURL(f);
+        });
       });
     }));
+  }
+  // Envia para o servidor principal (o mesmo do consultas-online); se falhar, tenta pelo próprio domínio.
+  var API = 'https://consultasonline-production.up.railway.app';
+  function sendFiles(payload){
+    function post(url){
+      return fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: payload })
+        .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(d){ if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status)); }); });
+    }
+    return post(API + '/upload-anexos').catch(function(){ return post('/upload-anexos'); });
   }
   function busy(on, txt){ var b = $('payBtn'); b.disabled = on; b.style.opacity = on ? .7 : 1; b.textContent = on ? txt : 'Confirmar e pagar →'; }
 
@@ -733,9 +762,13 @@ input,textarea,select,button{max-width:100%}
     toB64().then(function(b64){
       if (!b64.length) return b64;
       busy(true, 'A enviar documentos…');
-      return fetch('/upload-anexos', { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ customerName:name, customerEmail:email, serviceId:cur.id, serviceName:cur.name, date:dateStr, time:time, ficheiros:b64 }) })
-        .catch(function(){}).then(function(){ return b64; });
+      var total = b64.reduce(function(t, f){ return t + f.data.length; }, 0);
+      var payload = JSON.stringify({ customerName:name, customerEmail:email, serviceId:cur.id, serviceName:cur.name, date:dateStr, time:time, ficheiros:b64 });
+      var sent = total > 25 * 1024 * 1024 ? Promise.reject(new Error('grande')) : sendFiles(payload);
+      return sent.then(function(){ return b64; }, function(){
+        alert('Não foi possível enviar os seus documentos (podem ser demasiado grandes). A marcação continua normalmente — por favor envie-os por email para geral@consultas-online.pt, indicando o seu nome e a data da consulta.');
+        return b64;
+      });
     }).then(function(b64){
       busy(true, 'A redirecionar para pagamento…');
       return fetch('/create-checkout-session', { method:'POST', headers:{'Content-Type':'application/json'},
